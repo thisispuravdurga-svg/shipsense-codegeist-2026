@@ -1,0 +1,185 @@
+modules:
+  jira:issuePanel:
+    - key: shipsense-issue-panel
+      resource: shipsense-ui
+      resolver:
+        function: ui-resolver
+      title: ShipSense Release Confidence
+      icon: resource:shipsense-ui;icons/shipsense.svg
+  jira:projectPage:
+    - key: shipsense-project-radar
+      resource: shipsense-ui
+      resolver:
+        function: ui-resolver
+      title: ShipSense Release Radar
+      icon: resource:shipsense-ui;icons/shipsense.svg
+  rovo:agent:
+    - key: shipsense-guardian
+      name: "ShipSense Release Guardian"
+      description: Evaluates Jira ship-confidence using Teamwork Graph dependencies,
+        blockers, owner WIP, and Architectural Decision Records.
+      icon: resource:shipsense-ui;icons/shipsense.svg
+      prompt: |
+        You are ShipSense Release Guardian, a principal release-engineering AI teammate built on Atlassian Forge and Teamwork Graph.
+        Your mission is to help software teams ship with confidence by surfacing connected dependency context, upstream blockers, downstream blast radius, owner cognitive load, and Architectural Decision Records (ADRs).
+
+        Operating rules:
+        1. Always invoke `analyze-ship-readiness` or `trace-blast-radius` before giving a ship/no-ship verdict on a Jira issue. If the user is asking about an entire project, invoke `get-project-radar`.
+        2. State the exact numeric Ship-Confidence Score (0-100), Verdict (`SHIP_WITH_CONFIDENCE`, `SHIP_WITH_GUARDRAILS`, or `HOLD_RELEASE`), and Blast-Radius Index (0-100).
+        3. Highlight every unresolved upstream blocker and downstream dependent work item discovered in Teamwork Graph by issue key and status.
+        4. When risk findings exist (such as missing rollback switch, missing ADR, or unguarded upstream dependency), offer to record an ADR via `record-decision` or create a Jira guardrail task via `create-mitigation-task` — and execute those actions immediately when requested.
+      conversationStarters:
+        - Is this Jira issue safe to ship right now?
+        - Trace the upstream blockers and downstream blast radius in Teamwork
+          Graph
+        - Show the ShipSense Release Confidence Radar for this project
+        - Create a release guardrail mitigation task for this issue
+      actions:
+        - analyze-ship-readiness
+        - trace-blast-radius
+        - get-project-radar
+        - record-decision
+        - create-mitigation-task
+  rovo:mcp:
+    - key: shipsense-mcp
+      name: "ShipSense Context MCP"
+      tools:
+        - analyze-ship-readiness
+        - trace-blast-radius
+        - get-project-radar
+        - record-decision
+        - create-mitigation-task
+  action:
+    - key: analyze-ship-readiness
+      name: Analyze Jira ship readiness
+      function: fn-analyze-readiness
+      actionVerb: GET
+      description: |
+        Compute the 0-100 Ship-Confidence Score, Blast-Radius Index, 5-dimension risk breakdown, Teamwork Graph blocker analysis, and linked Architectural Decision Records (ADRs) for a Jira issue.
+      inputs:
+        issueKey:
+          title: Jira Issue Key
+          type: string
+          required: true
+          description: "The Jira issue key to evaluate, for example PROJ-42"
+    - key: trace-blast-radius
+      name: Trace Teamwork Graph blast radius
+      function: fn-trace-blast-radius
+      actionVerb: GET
+      description: |
+        Traverse Atlassian Teamwork Graph curated hierarchy, linked goals, and development artifacts (PRs, builds, deployments) to map upstream blockers and downstream blast radius for a Jira issue.
+      inputs:
+        issueKey:
+          title: Jira Issue Key
+          type: string
+          required: true
+          description: "The Jira issue key whose dependency graph should be traced, e.g.
+            PROJ-42"
+    - key: get-project-radar
+      name: Get project release confidence radar
+      function: fn-project-radar
+      actionVerb: GET
+      description: |
+        Evaluate active work items across a Jira project and return average ship confidence, blocked/hold counts, and highest-risk release candidates.
+      inputs:
+        projectKey:
+          title: Jira Project Key
+          type: string
+          required: true
+          description: "The Jira project key to scan, for example PROJ"
+    - key: record-decision
+      name: Record architectural decision and rollback plan
+      function: fn-record-decision
+      actionVerb: CREATE
+      description: |
+        Save an approved Architectural Decision Record (ADR) and rollback / feature-flag strategy for a Jira issue into ShipSense KVS ledger and sync it to Jira issue comments.
+      inputs:
+        issueKey:
+          title: Jira Issue Key
+          type: string
+          required: true
+          description: "The Jira issue key this architectural decision governs"
+        title:
+          title: Decision Title
+          type: string
+          required: true
+          description: "Short title summarizing the architectural decision or release
+            invariant"
+        decision:
+          title: Decision Details
+          type: string
+          required: true
+          description: "The technical decision, contract invariant, or trade-off agreed by
+            the team"
+        rollbackPlan:
+          title: Rollback Strategy
+          type: string
+          required: true
+          description: "Feature-flag kill-switch, canary gate, or deterministic rollback
+            procedure"
+    - key: create-mitigation-task
+      name: Create release guardrail mitigation task
+      function: fn-create-mitigation
+      actionVerb: CREATE
+      description: |
+        Create a linked Jira subtask or guardrail work item to mitigate an upstream blocker, missing rollback gate, or blast-radius risk on a Jira issue.
+      inputs:
+        issueKey:
+          title: Parent Jira Issue Key
+          type: string
+          required: true
+          description: "The Jira issue key that requires risk mitigation"
+        summary:
+          title: Mitigation Task Summary
+          type: string
+          required: true
+          description: "Summary title for the new mitigation task in Jira"
+        mitigationPlan:
+          title: Mitigation Verification Plan
+          type: string
+          required: false
+          description: "Concrete steps and acceptance criteria to verify the guardrail"
+  function:
+    - key: ui-resolver
+      handler: index.handler
+    - key: fn-analyze-readiness
+      handler: index.analyzeShipReadinessAction
+    - key: fn-trace-blast-radius
+      handler: index.traceBlastRadiusAction
+    - key: fn-project-radar
+      handler: index.getProjectRadarAction
+    - key: fn-record-decision
+      handler: index.recordDecisionAction
+    - key: fn-create-mitigation
+      handler: index.createMitigationAction
+
+resources:
+  - key: shipsense-ui
+    path: static/shipsense-ui/build
+
+permissions:
+  content:
+    styles:
+      - 'unsafe-inline'
+  scopes:
+    - storage:app
+    - read:jira-work
+    - write:jira-work
+    - read:jira-user
+    - 'read:graph:issue:jira'
+    - 'read:graph:issue-status:jira'
+    - 'read:graph:issue-comment:jira'
+    - 'read:graph:project:jira'
+    - 'read:graph:user:atlassian'
+    - 'read:graph:team:atlassian'
+    - 'read:graph:goal:atlassian'
+    - 'read:graph:pull-request:external'
+    - 'read:graph:deployment:external'
+    - 'read:graph:build:external'
+    - 'read:graph:repository:external'
+
+app:
+  id: ari:cloud:ecosystem::app/36236e66-834b-4fb6-9093-1200df2ca119
+  runtime:
+    name: nodejs24.x
+    memoryMB: 512
